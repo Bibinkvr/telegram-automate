@@ -19,6 +19,10 @@ CREATE TABLE IF NOT EXISTS jobs(
  id INTEGER PRIMARY KEY, route INTEGER REFERENCES routes(id), source_peer INTEGER NOT NULL,
  message_id INTEGER NOT NULL, destination_peer INTEGER NOT NULL, converter_peer INTEGER NOT NULL,
  status TEXT DEFAULT 'pending', UNIQUE(source_peer,message_id,destination_peer));
+CREATE TABLE IF NOT EXISTS converter_requests(
+ id INTEGER PRIMARY KEY, converter_peer INTEGER NOT NULL,
+ job_id INTEGER NOT NULL REFERENCES jobs(id), created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS converter_request_time ON converter_requests(converter_peer,created);
 CREATE TABLE IF NOT EXISTS audit(
  id INTEGER PRIMARY KEY, action TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP);
 """)
