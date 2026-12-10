@@ -4,6 +4,9 @@ from .database import rows, write
 from .queue import claim, quarantine, recover
 from .filters import eligible
 from .limits import reserve
+from .delivery import publish_verified
+import os
+from telethon.tl.types import MessageEntityUrl
 
 async def worker(client, input_domains, output_domains, delay=30, timeout=300):
     recover()
@@ -19,7 +22,7 @@ async def worker(client, input_domains, output_domains, delay=30, timeout=300):
                 write("UPDATE jobs SET status='skipped' WHERE id=?",(ident,))
                 continue
             # Hidden links and buttons require a separately verified adapter.
-            if source.entities or source.buttons:
+            if source.buttons or any(not isinstance(e, MessageEntityUrl) for e in (source.entities or [])):
                 quarantine(ident)
                 continue
             if not reserve(job["converter_peer"],ident,interval=max(30,delay)):
@@ -35,8 +38,15 @@ async def worker(client, input_domains, output_domains, delay=30, timeout=300):
                 if not eligible(response.raw_text,output_domains) or response.raw_text==source.raw_text:
                     quarantine(ident)
                     continue
-                # No automatic delivery until converter-specific ownership and format checks exist.
-                quarantine(ident)
+                if response.buttons or response.media and not getattr(response,"web_preview",None) or any(not isinstance(e, MessageEntityUrl) for e in (response.entities or [])):
+                    quarantine(ident)
+                    continue
+                # Explicit operator opt-in after verifying this converter's reply protocol.
+                verified=set(os.getenv("VERIFIED_CONVERTER_PEERS","").split(","))
+                if str(job["converter_peer"]) not in verified:
+                    quarantine(ident)
+                    continue
+                await publish_verified(client,job,response.raw_text)
         except FloodWaitError as exc:
             quarantine(ident)
             await asyncio.sleep(exc.seconds+1)
