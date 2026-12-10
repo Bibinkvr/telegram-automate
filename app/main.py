@@ -3,7 +3,7 @@ import os
 from dotenv import load_dotenv
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
-from aiogram.types import Message
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from .history import scan
 from .live import register
 from .converter import worker
@@ -111,6 +111,42 @@ async def history(m: Message):
         await m.answer(f"Scanned {count} messages.")
     except Exception:
         await m.answer("Scan failed. Use /history ROUTE_ID [FIRST_ID LAST_ID].")
+
+@dp.message(Command("panel"))
+async def panel(m: Message):
+    await m.answer("Telegram Automate — Control Center", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Sources",callback_data="reg:source"),InlineKeyboardButton(text="Destinations",callback_data="reg:destination")],
+        [InlineKeyboardButton(text="Converters",callback_data="reg:converter"),InlineKeyboardButton(text="Routes",callback_data="routes")],
+        [InlineKeyboardButton(text="Queue & statistics",callback_data="stats"),InlineKeyboardButton(text="Account",callback_data="login")]]))
+
+@dp.callback_query(F.from_user.id == admin, F.message.chat.type == "private")
+async def callback(q: CallbackQuery):
+    await q.answer()
+    if q.data.startswith("reg:"):
+        kind=q.data.split(":")[1]
+        records=rows("SELECT * FROM registry WHERE kind=?",(kind,))
+        await q.message.answer(("\n".join(f"{r['id']} {r['name']} enabled={r['enabled']}" for r in records)[:3500] or "No records")+f"\n/add {kind} @username\n/edit ID label\n/disable ID\n/enable ID\n/delete ID")
+    elif q.data=="routes":
+        await routes(q.message)
+        await q.message.answer("/route SOURCE_ID DEST_ID CONVERTER_ID\n/route_enable ID\n/route_pause ID\n/route_archive ID\n/history ID [FIRST LAST]")
+    elif q.data=="stats":
+        await status(q.message)
+    elif q.data=="login":
+        await login(q.message)
+
+@dp.message(Command("route_edit"))
+async def route_edit(m: Message):
+    try:
+        rid,source,destination,converter=map(int,m.text.split()[1:])
+        for ident,kind in zip((source,destination,converter),("source","destination","converter")):
+            if not rows("SELECT id FROM registry WHERE id=? AND kind=? AND enabled=1",(ident,kind)):
+                raise ValueError()
+        if not rows("SELECT id FROM routes WHERE id=? AND enabled=0",(rid,)):
+            return await m.answer("Pause the route before editing.")
+        write("UPDATE routes SET source=?,destination=?,converter=? WHERE id=?",(source,destination,converter,rid))
+        await m.answer("Updated. Existing jobs retain original peers; mismatched jobs remain held.")
+    except Exception:
+        await m.answer("Use /route_edit ROUTE_ID SOURCE_ID DEST_ID CONVERTER_ID.")
 
 async def main():
     await client.connect()
