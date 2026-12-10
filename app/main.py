@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from .dashboard import build_dashboard
 from .history import scan
 from .live import register
 from .converter import worker
@@ -16,7 +17,7 @@ dp = Dispatcher()
 client = TelegramClient("data/user", int(os.environ["API_ID"]), os.environ["API_HASH"])
 dp.message.filter(F.from_user.id == admin, F.chat.type == "private")
 
-@dp.message(Command("start"))
+@dp.message(Command("help"))
 async def dashboard(m: Message):
     await m.answer("Telegram Automate\n/list — registry\n/add source|destination|converter @username\n/edit ID name\n/disable ID\n/enable ID\n/delete ID (archive)\n/routes — mappings\n/route SOURCE_ID DEST_ID CONVERTER_ID\n/login — secure login instructions\n/status — queue status")
 
@@ -112,28 +113,6 @@ async def history(m: Message):
     except Exception:
         await m.answer("Scan failed. Use /history ROUTE_ID [FIRST_ID LAST_ID].")
 
-@dp.message(Command("panel"))
-async def panel(m: Message):
-    await m.answer("Telegram Automate — Control Center", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Sources",callback_data="reg:source"),InlineKeyboardButton(text="Destinations",callback_data="reg:destination")],
-        [InlineKeyboardButton(text="Converters",callback_data="reg:converter"),InlineKeyboardButton(text="Routes",callback_data="routes")],
-        [InlineKeyboardButton(text="Queue & statistics",callback_data="stats"),InlineKeyboardButton(text="Account",callback_data="login")]]))
-
-@dp.callback_query(F.from_user.id == admin, F.message.chat.type == "private")
-async def callback(q: CallbackQuery):
-    await q.answer()
-    if q.data.startswith("reg:"):
-        kind=q.data.split(":")[1]
-        records=rows("SELECT * FROM registry WHERE kind=?",(kind,))
-        await q.message.answer(("\n".join(f"{r['id']} {r['name']} enabled={r['enabled']}" for r in records)[:3500] or "No records")+f"\n/add {kind} @username\n/edit ID label\n/disable ID\n/enable ID\n/delete ID")
-    elif q.data=="routes":
-        await routes(q.message)
-        await q.message.answer("/route SOURCE_ID DEST_ID CONVERTER_ID\n/route_enable ID\n/route_pause ID\n/route_archive ID\n/history ID [FIRST LAST]")
-    elif q.data=="stats":
-        await status(q.message)
-    elif q.data=="login":
-        await login(q.message)
-
 @dp.message(Command("route_edit"))
 async def route_edit(m: Message):
     try:
@@ -147,6 +126,8 @@ async def route_edit(m: Message):
         await m.answer("Updated. Existing jobs retain original peers; mismatched jobs remain held.")
     except Exception:
         await m.answer("Use /route_edit ROUTE_ID SOURCE_ID DEST_ID CONVERTER_ID.")
+
+dp.include_router(build_dashboard(client, admin))
 
 async def main():
     await client.connect()
