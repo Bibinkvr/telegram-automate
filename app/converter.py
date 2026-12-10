@@ -3,6 +3,7 @@ from telethon.errors import FloodWaitError
 from .database import rows, write
 from .queue import claim, quarantine, recover
 from .filters import eligible
+from .limits import reserve
 
 async def worker(client, input_domains, output_domains, delay=30, timeout=300):
     recover()
@@ -20,6 +21,10 @@ async def worker(client, input_domains, output_domains, delay=30, timeout=300):
             # Hidden links and buttons require a separately verified adapter.
             if source.entities or source.buttons:
                 quarantine(ident)
+                continue
+            if not reserve(job["converter_peer"],ident,interval=max(30,delay)):
+                write("UPDATE jobs SET status='pending' WHERE id=?",(ident,))
+                await asyncio.sleep(60)
                 continue
             async with client.conversation(job["converter_peer"],timeout=timeout,exclusive=True) as conv:
                 request=await client.forward_messages(job["converter_peer"],source)
