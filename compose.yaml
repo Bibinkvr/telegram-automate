@@ -1,0 +1,9 @@
+services:
+  automate:
+    build: .
+    env_file: .env
+    volumes:
+      - state:/app/data
+    restart: unless-stopped
+volumes:
+  state:
