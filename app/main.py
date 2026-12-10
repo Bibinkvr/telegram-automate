@@ -4,6 +4,9 @@ from dotenv import load_dotenv
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.types import Message
+from .history import scan
+from .live import register
+from .converter import worker
 from telethon import TelegramClient
 from .database import rows, write
 
@@ -84,11 +87,46 @@ async def routes(m: Message):
 async def status(m: Message):
     await m.answer("\n".join(str(dict(r)) for r in rows("SELECT status,count(*) AS total FROM jobs GROUP BY status")) or "No jobs. Conversion worker not enabled.")
 
+@dp.message(Command("route_enable","route_pause","route_archive"))
+async def route_toggle(m: Message):
+    try:
+        cmd, rid=m.text.split()
+        write("UPDATE routes SET enabled=? WHERE id=?",(int(cmd=="/route_enable"),int(rid)))
+        await m.answer("Route state updated.")
+    except ValueError:
+        await m.answer("Supply route ID.")
+
+@dp.message(Command("history"))
+async def history(m: Message):
+    try:
+        args=list(map(int,m.text.split()[1:]))
+        if len(args) not in (1,3):
+            raise ValueError()
+        rid=args[0]
+        lo,hi=(args[1]-1,args[2]+1) if len(args)==3 else (0,0)
+        if lo<0 or (hi and hi<=lo):
+            raise ValueError()
+        await m.answer("Scanning history; existing queue records are retained.")
+        count=await scan(client,rid,lo,hi)
+        await m.answer(f"Scanned {count} messages.")
+    except Exception:
+        await m.answer("Scan failed. Use /history ROUTE_ID [FIRST_ID LAST_ID].")
+
 async def main():
     await client.connect()
+    tasks=[]
+    if await client.is_user_authorized():
+        register(client)
+        domains=set(filter(None,os.getenv("INPUT_DOMAINS","").split(",")))
+        outputs=set(filter(None,os.getenv("OUTPUT_DOMAINS","").split(",")))
+        if domains and outputs and os.getenv("ENABLE_CONVERSION")=="1":
+            tasks.append(asyncio.create_task(worker(client,domains,outputs)))
     try:
         await dp.start_polling(Bot(os.environ["BOT_TOKEN"]))
     finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
         await client.disconnect()
 
 if __name__ == "__main__":
