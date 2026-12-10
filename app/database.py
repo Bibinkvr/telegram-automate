@@ -23,6 +23,12 @@ CREATE TABLE IF NOT EXISTS converter_requests(
  id INTEGER PRIMARY KEY, converter_peer INTEGER NOT NULL,
  job_id INTEGER NOT NULL REFERENCES jobs(id), created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS converter_request_time ON converter_requests(converter_peer,created);
+CREATE TABLE IF NOT EXISTS delivery_index(
+ job_id INTEGER PRIMARY KEY REFERENCES jobs(id),
+ destination_peer INTEGER NOT NULL, destination_message INTEGER NOT NULL,
+ content_hash TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+ UNIQUE(destination_peer,destination_message));
+CREATE INDEX IF NOT EXISTS delivery_hash ON delivery_index(destination_peer,content_hash);
 CREATE TABLE IF NOT EXISTS audit(
  id INTEGER PRIMARY KEY, action TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP);
 """)
