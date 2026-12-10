@@ -5,6 +5,8 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from telethon.utils import get_peer_id
 from .database import rows, write
+from .history import scan
+from .operations import backup
 
 class Entry(StatesGroup):
     value=State()
@@ -19,7 +21,7 @@ def build_dashboard(client, admin):
     router.callback_query.filter(F.from_user.id==admin,F.message.chat.type=="private")
     home=[("Source channels","d:list:source:0"),("Destination channels","d:list:destination:0"),
           ("Converter bots","d:list:converter:0"),("Routes","d:routes:0"),
-          ("Queue & statistics","d:stats"),("Account","d:account")]
+          ("Queue & statistics","d:stats"),("Backup","d:backup"),("Account","d:account")]
     back=("Main menu","d:home")
     async def show(m,text,buttons):
         await m.answer(text,reply_markup=keyboard(buttons))
@@ -81,7 +83,7 @@ def build_dashboard(client, admin):
             r=records[0]; rid=r["id"]
             return await show(m,f"Route {rid}\nSource #{r['source']} → Destination #{r['destination']}\nConverter #{r['converter']}\nEnabled: {bool(r['enabled'])}",[
                 ("Pause" if r["enabled"] else "Enable",f"d:rstate:{rid}:{int(not r['enabled'])}"),
-                ("Edit mapping",f"d:newroute:{rid}"),("Archive route",f"d:rconfirm:{rid}"),
+                ("Scan history",f"d:history:{rid}"),("Edit mapping",f"d:newroute:{rid}"),("Archive route",f"d:rconfirm:{rid}"),
                 ("Back","d:routes:0"),back])
         if op=="rconfirm":
             return await show(m,"Archive route and retain job history?",[("Confirm",f"d:rstate:{p[2]}:0"),back])
@@ -92,6 +94,18 @@ def build_dashboard(client, admin):
             await state.set_state(Entry.value)
             await state.update_data(operation="route",target=p[2])
             return await show(m,"Enter source ID, destination ID and converter ID separated by spaces. Find IDs in the registries. Pause existing routes before editing.",[back])
+        if op=="history":
+            await state.set_state(Entry.value)
+            await state.update_data(operation="history",target=p[2])
+            return await show(m,"Enter all, or FIRST_ID LAST_ID (inclusive). Route must be enabled.",[back])
+        if op=="backup":
+            return await show(m,"Create a local database backup? Session credentials are excluded.",[("Confirm backup","d:backup_run"),back])
+        if op=="backup_run":
+            try:
+                path=backup()
+                return await show(m,f"Backup saved on server: {path.name}",[back])
+            except Exception:
+                return await show(m,"Backup failed.",[back])
         if op=="stats":
             counts=rows("SELECT status,count(*) AS n FROM jobs GROUP BY status")
             return await show(m,"Queue statistics\n"+("\n".join(f"{r['status']}: {r['n']}" for r in counts) or "No jobs"),[("Refresh","d:stats"),back])
@@ -108,6 +122,17 @@ def build_dashboard(client, admin):
                     if not getattr(entity,"bot",False): raise ValueError()
                 elif not (getattr(entity,"broadcast",False) or getattr(entity,"megagroup",False)): raise ValueError()
                 write("INSERT INTO registry(kind,peer,name) VALUES(?,?,?)",(target,get_peer_id(entity),m.text.strip()))
+            elif op=="history":
+                value=m.text.strip().lower()
+                lo,hi=0,0
+                if value!="all":
+                    first,last=map(int,value.split())
+                    if first<1 or last<first: raise ValueError()
+                    lo,hi=first-1,last+1
+                await m.answer("Scanning history.")
+                count=await scan(client,int(target),lo,hi)
+                await state.clear()
+                return await show(m,f"Scanned {count} messages.",[back])
             elif op=="edit":
                 write("UPDATE registry SET name=? WHERE id=?",(m.text.strip()[:100],int(target)))
             elif op=="route":
