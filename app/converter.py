@@ -1,0 +1,41 @@
+import asyncio
+from telethon.errors import FloodWaitError
+from .database import rows, write
+from .queue import claim, quarantine, recover
+from .filters import eligible
+
+async def worker(client, input_domains, output_domains, delay=30, timeout=300):
+    recover()
+    while True:
+        job=claim()
+        if not job:
+            await asyncio.sleep(5)
+            continue
+        ident=job["id"]
+        try:
+            source=await client.get_messages(job["source_peer"],ids=job["message_id"])
+            if not source or source.grouped_id or not eligible(source.raw_text,input_domains):
+                write("UPDATE jobs SET status='skipped' WHERE id=?",(ident,))
+                continue
+            # Hidden links and buttons require a separately verified adapter.
+            if source.entities or source.buttons:
+                quarantine(ident)
+                continue
+            async with client.conversation(job["converter_peer"],timeout=timeout,exclusive=True) as conv:
+                request=await client.forward_messages(job["converter_peer"],source)
+                response=await conv.get_reply(request)
+                if response.sender_id!=job["converter_peer"] or response.reply_to_msg_id!=request.id:
+                    quarantine(ident)
+                    continue
+                if not eligible(response.raw_text,output_domains) or response.raw_text==source.raw_text:
+                    quarantine(ident)
+                    continue
+                # No automatic delivery until converter-specific ownership and format checks exist.
+                quarantine(ident)
+        except FloodWaitError as exc:
+            quarantine(ident)
+            await asyncio.sleep(exc.seconds+1)
+        except Exception:
+            quarantine(ident)
+        finally:
+            await asyncio.sleep(delay)
